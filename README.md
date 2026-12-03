@@ -50,3 +50,11 @@ La prueba de registro usa un receptor simulado. Para publicar, ejecuta el servid
 ## Base compartida con Android
 
 Consulta [la integración con Supabase](supabase/README.md) para activar las cuentas, los favoritos y los pedidos compartidos, sincronizar el catálogo y configurar los permisos de la app Android.
+
+## Publicación en Vercel
+
+Importa la carpeta `trama-de-mesa` como raíz del proyecto, con el preset **Vite**. La configuración sirve `/coleccion` y `/pedidos-personalizados` desde Vite, y dirige las rutas `/api` a una Vercel Function con Node.js 24.
+
+Agrega `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` y `SUPABASE_SECRET_KEY` en **Production**. Marca la clave privada como **Sensitive**. Configura `APP_ORIGIN` con el dominio público de tu tienda, incluyendo `https://`. Si queda vacío, la función usa el dominio de producción que Vercel expone mediante sus variables de sistema. Vuelve a desplegar tras cambiar variables.
+
+Prepara las tablas y el catálogo en ServimaG como indica la [guía de Supabase](supabase/README.md) y configura ahí el SMTP y el correo de confirmación por código. En Vercel, el registro, los favoritos y los pedidos usan Supabase. Si la conexión está pendiente, puedes abrir el catálogo mientras la API devuelve un aviso de conexión pendiente.

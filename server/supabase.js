@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { checkOrigin, HttpError, readBody, requireCondition, requireRequestId, text } from './http.js';
+import { appOrigin, checkOrigin, HttpError, readBody, requireCondition, requireRequestId, text } from './http.js';
 import { catalogOrder, customOrder } from './order-input.js';
 
 const accessCookie = 'trama_access';
@@ -60,8 +60,8 @@ export function tablePath(table, query = {}) {
   return `/rest/v1/${table}${search ? '?' + search : ''}`;
 }
 
-function sessionCookies(res, data) {
-  const secure = process.env.APP_ORIGIN?.startsWith('https://') ? '; Secure' : '';
+function sessionCookies(req, res, data) {
+  const secure = appOrigin(req).startsWith('https://') ? '; Secure' : '';
   const cookie = (name, value, age) => `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${secure}`;
   res.setHeader('Set-Cookie', [
     cookie(accessCookie, data?.access_token ?? '', data ? Number(data.expires_in) || 3600 : 0),
@@ -113,12 +113,12 @@ export function createSupabaseRoute(config, catalog, request = supabaseRequest(c
         refreshing.set(digest, promise);
       }
       const data = await refreshing.get(digest);
-      if (!verified(data.user)) { sessionCookies(res, null); return null; }
-      sessionCookies(res, data);
+      if (!verified(data.user)) { sessionCookies(req, res, null); return null; }
+      sessionCookies(req, res, data);
       return { user: data.user, token: data.access_token };
     } catch (error) {
       if (![400, 401, 403].includes(error.status)) throw error;
-      sessionCookies(res, null);
+      sessionCookies(req, res, null);
       return null;
     } finally { refreshing.delete(digest); }
   }
@@ -148,7 +148,7 @@ export function createSupabaseRoute(config, catalog, request = supabaseRequest(c
     requireCondition(typeof body.password === 'string' && body.password.length <= 128, 400, 'Escribe tu contraseña.');
     const data = await request('/auth/v1/token?grant_type=password', { method: 'POST', body: { email, password: body.password } });
     requireCondition(verified(data.user), 403, 'Verifica tu correo antes de iniciar sesión.');
-    sessionCookies(res, data);
+    sessionCookies(req, res, data);
     return { user: profile(data.user) };
   }
 
@@ -180,7 +180,7 @@ export function createSupabaseRoute(config, catalog, request = supabaseRequest(c
     const current = await authSession(req, res);
     if (method === 'GET' && path === '/api/sesion') return { user: current ? profile(current.user) : null };
     if (method === 'POST' && path === '/api/salir') {
-      sessionCookies(res, null);
+      sessionCookies(req, res, null);
       if (current) await request('/auth/v1/logout?scope=local', { method: 'POST', token: current.token });
       return { ok: true };
     }

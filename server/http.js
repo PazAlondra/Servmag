@@ -29,8 +29,11 @@ export function requireRequestId(value) {
   requireCondition(typeof value === 'string' && /^[\w-]{20,80}$/.test(value), 400, 'Solicitud inválida.');
 }
 
+export function appOrigin(req) {
+  return req.siteOrigin || process.env.APP_ORIGIN || `http://${req.headers.host}`;
+}
+
 export function checkOrigin(req) {
   if (req.method === 'GET') return;
-  const origin = process.env.APP_ORIGIN || `http://${req.headers.host}`;
-  requireCondition(!req.headers.origin || req.headers.origin === origin, 403, 'Origen de solicitud inválido.');
+  requireCondition(!req.headers.origin || req.headers.origin === appOrigin(req), 403, 'Origen de solicitud inválido.');
 }
