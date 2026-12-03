@@ -104,6 +104,10 @@ function AccountForm({ onLogin }) {
   const [message, setMessage] = useState('');
 
   function changeMode(value) {
+    if (mode === 'verificar' && value !== 'verificar') {
+      setEmail('');
+      setChallenge('');
+    }
     setMode(value);
     setCode('');
     setError('');
@@ -113,13 +117,19 @@ function AccountForm({ onLogin }) {
   async function submit(event) {
     event.preventDefault();
     if (busy) return;
-    const fields = Object.fromEntries(new FormData(event.currentTarget));
+    const form = event.currentTarget;
+    const fields = Object.fromEntries(new FormData(form));
     setBusy(true);
     setError('');
     setMessage('');
     try {
       const result = await api(mode, 'POST', { ...fields, email, challenge });
-      if (mode === 'entrar') await onLogin(result.user);
+      form.reset();
+      if (mode === 'entrar') {
+        setEmail('');
+        setChallenge('');
+        await onLogin(result.user);
+      }
       if (mode === 'registro') {
         setChallenge(result.challenge ?? '');
         changeMode('verificar');
