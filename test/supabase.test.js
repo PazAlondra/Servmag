@@ -1,0 +1,76 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { Readable } from 'node:stream';
+import { test } from 'node:test';
+import { createSupabaseRoute, supabaseConfig, supabaseRequest } from '../server/supabase.js';
+
+const config = { url: 'https://example.supabase.co', publishable: 'sb_publishable_test', secret: 'sb_secret_test' };
+const user = { id: randomUUID(), email: 'cliente@example.test', email_confirmed_at: new Date().toISOString(), user_metadata: { name: 'Cliente' } };
+const item = { id: 'mantel-ejemplo', name: 'Mantel ejemplo', price: 69000 };
+
+function request(body, accessToken) {
+  const req = Readable.from(body ? [Buffer.from(JSON.stringify(body))] : []);
+  req.headers = { host: 'localhost:5173', 'content-type': 'application/json' };
+  if (accessToken) req.headers.authorization = 'Bearer ' + accessToken;
+  req.method = body ? 'POST' : 'GET';
+  return req;
+}
+
+test('el servidor separa la clave publicable de la clave privada', async () => {
+  assert.equal(supabaseConfig({}), null);
+  assert.throws(() => supabaseConfig({ SUPABASE_URL: config.url }));
+  let sent;
+  const query = supabaseRequest(config, async (url, options) => {
+    sent = { url, options };
+    return Response.json([]);
+  });
+  await query('/rest/v1/trama_pedidos', { token: 'sesión-cliente' });
+  assert.deepEqual(sent.options.headers, { apikey: config.publishable, Authorization: 'Bearer sesión-cliente' });
+  await query('/rest/v1/trama_pedidos', { admin: true, method: 'POST', body: {} });
+  assert.equal(sent.options.headers.apikey, config.secret);
+  assert.ok(!('Authorization' in sent.options.headers));
+});
+
+test('un pedido Android requiere correo verificado y usa el precio y usuario del servidor', async () => {
+  const calls = [];
+  const handler = createSupabaseRoute(config, new Map([[item.id, item]]), async (path, options) => {
+    calls.push({ path, ...options });
+    if (path === '/auth/v1/user') return options.token === 'verificado' ? user : {};
+    if (options.method === 'POST') {
+      const { id, created, total, items } = options.body;
+      return [{ id, created, total, items }];
+    }
+    return [];
+  });
+  const order = {
+    user_id: randomUUID(), requestId: randomUUID(), items: [{ id: item.id, quantity: 2, price: 1 }],
+    delivery: { name: 'Cliente', phone: '5551234567', address: 'Domicilio de prueba 123' },
+  };
+  await assert.rejects(() => handler(request(order), {}, '/api/pedidos'), { status: 401 });
+  await assert.rejects(() => handler(request(order, 'sin-verificar'), {}, '/api/pedidos'), { status: 401 });
+  const result = await handler(request(order, 'verificado'), {}, '/api/pedidos');
+  const submission = calls.find(call => call.admin);
+  assert.equal(submission.body.user_id, user.id);
+  assert.equal(result.order.total, 138000);
+  assert.equal(result.order.items[0].price, item.price);
+  assert.ok(!('delivery' in result.order));
+});
+
+test('el registro de Supabase confirma por código y la web guarda la sesión en cookies HttpOnly', async () => {
+  const route = createSupabaseRoute(config, new Map(), async (path, options) => {
+    if (path === '/auth/v1/verify') {
+      assert.deepEqual(options.body, { email: user.email, type: 'email', token: '084261' });
+      return {};
+    }
+    assert.equal(path, '/auth/v1/token?grant_type=password');
+    return { user, expires_in: 3600, access_token: 'jwt', refresh_token: 'refresh' };
+  });
+  let cookies;
+  const response = { setHeader: (name, value) => { assert.equal(name, 'Set-Cookie'); cookies = value; } };
+  assert.deepEqual(await route(request({ email: user.email, code: '084261' }), response, '/api/verificar'), { ok: true });
+  assert.equal(cookies, undefined);
+  const result = await route(request({ email: user.email, password: 'un-password' }), response, '/api/entrar');
+  assert.deepEqual(result, { user: { name: 'Cliente', email: user.email } });
+  assert.equal(cookies.length, 2);
+  assert.ok(cookies.every(cookie => /HttpOnly; SameSite=Lax/.test(cookie)));
+});

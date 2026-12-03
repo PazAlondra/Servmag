@@ -1,0 +1,216 @@
+import { createHash } from 'node:crypto';
+import { checkOrigin, HttpError, readBody, requireCondition, requireRequestId, text } from './http.js';
+import { catalogOrder, customOrder } from './order-input.js';
+
+const accessCookie = 'trama_access';
+const refreshCookie = 'trama_refresh';
+const sessionSeconds = 7 * 24 * 60 * 60;
+
+export function supabaseConfig(env = process.env) {
+  const { SUPABASE_URL: url, SUPABASE_PUBLISHABLE_KEY: publishable, SUPABASE_SECRET_KEY: secret } = env;
+  if (!url && !publishable && !secret) return null;
+  if (!url || !publishable || !secret) throw new Error('Completa SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY y SUPABASE_SECRET_KEY.');
+  const parsed = new URL(url);
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.pathname !== '/' || parsed.search || parsed.hash) {
+    throw new Error('SUPABASE_URL debe contener solo el origen HTTPS del proyecto.');
+  }
+  return { url: parsed.origin, publishable, secret };
+}
+
+export function supabaseRequest(config, send = fetch) {
+  return async (path, { method = 'GET', body, token, admin = false, prefer } = {}) => {
+    const key = admin ? config.secret : config.publishable;
+    const headers = { apikey: key };
+    if (token) headers.Authorization = `Bearer ${token}`;
+    else if (key.startsWith('eyJ')) headers.Authorization = `Bearer ${key}`;
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    if (prefer) headers.Prefer = prefer;
+    let response;
+    try {
+      response = await send(config.url + path, { method, headers, body: JSON.stringify(body), signal: AbortSignal.timeout(12000) });
+    } catch {
+      throw new HttpError(503, 'La tienda no pudo conectarse a Supabase. Inténtalo de nuevo.');
+    }
+    const payload = await response.text();
+    let data = null;
+    try { if (payload) data = JSON.parse(payload); } catch { /* La pasarela puede responder en texto. */ }
+    if (!response.ok) {
+      const code = data?.error_code ?? data?.code;
+      const messages = {
+        email_not_confirmed: 'Verifica tu correo antes de iniciar sesión.',
+        invalid_credentials: 'Correo o contraseña incorrectos.',
+        otp_expired: 'El código venció o es incorrecto. Solicita otro código.',
+        over_email_send_rate_limit: 'Espera un momento antes de pedir otro código.',
+        email_address_not_authorized: 'El envío de correo todavía necesita un SMTP personalizado en Supabase.',
+        weak_password: 'La contraseña no cumple los requisitos de seguridad.',
+        user_already_exists: 'Ya existe una cuenta. Inicia sesión.',
+        email_exists: 'Ya existe una cuenta. Inicia sesión.',
+      };
+      throw new HttpError(
+        response.status >= 500 ? 503 : response.status,
+        messages[code] ?? (path.startsWith('/auth/') ? 'Supabase no pudo completar la solicitud de acceso.' : 'Supabase no pudo completar la operación.'),
+      );
+    }
+    return data;
+  };
+}
+
+export function tablePath(table, query = {}) {
+  const search = new URLSearchParams(query).toString();
+  return `/rest/v1/${table}${search ? '?' + search : ''}`;
+}
+
+function sessionCookies(res, data) {
+  const secure = process.env.APP_ORIGIN?.startsWith('https://') ? '; Secure' : '';
+  const cookie = (name, value, age) => `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${secure}`;
+  res.setHeader('Set-Cookie', [
+    cookie(accessCookie, data?.access_token ?? '', data ? Number(data.expires_in) || 3600 : 0),
+    cookie(refreshCookie, data?.refresh_token ?? '', data ? sessionSeconds : 0),
+  ]);
+}
+
+function cookieValue(req, name) {
+  const prefix = name + '=';
+  const match = req.headers.cookie?.split(';').map(part => part.trim()).find(part => part.startsWith(prefix));
+  try { return match ? decodeURIComponent(match.slice(prefix.length)) : ''; } catch { return ''; }
+}
+
+function verified(user) {
+  return Boolean(user?.id && user.email_confirmed_at && !user.is_anonymous);
+}
+
+function profile(user) {
+  return { name: text(user.user_metadata?.name, 80) || user.email, email: user.email };
+}
+
+export function createSupabaseRoute(config, catalog, request = supabaseRequest(config)) {
+  const refreshing = new Map();
+
+  async function lookup(token) {
+    try {
+      const user = await request('/auth/v1/user', { token });
+      return verified(user) ? { user, token } : null;
+    } catch (error) {
+      if (error.status === 401 || error.status === 403) return null;
+      throw error;
+    }
+  }
+
+  async function authSession(req, res) {
+    if (req.headers.authorization) {
+      const match = /^Bearer ([^\s]+)$/i.exec(req.headers.authorization);
+      return match ? lookup(match[1]) : null;
+    }
+    const access = cookieValue(req, accessCookie);
+    const current = access ? await lookup(access) : null;
+    if (current) return current;
+    const refresh = cookieValue(req, refreshCookie);
+    if (!refresh) return null;
+    const digest = createHash('sha256').update(refresh).digest('hex');
+    try {
+      if (!refreshing.has(digest)) {
+        const promise = request('/auth/v1/token?grant_type=refresh_token', { method: 'POST', body: { refresh_token: refresh } });
+        refreshing.set(digest, promise);
+      }
+      const data = await refreshing.get(digest);
+      if (!verified(data.user)) { sessionCookies(res, null); return null; }
+      sessionCookies(res, data);
+      return { user: data.user, token: data.access_token };
+    } catch (error) {
+      if (![400, 401, 403].includes(error.status)) throw error;
+      sessionCookies(res, null);
+      return null;
+    } finally { refreshing.delete(digest); }
+  }
+
+  async function accessRequest(path, req, res) {
+    const body = await readBody(req);
+    const email = text(body.email, 254).toLowerCase();
+    requireCondition(/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email), 400, 'Escribe un correo válido.');
+    if (path === '/api/registro') {
+      const name = text(body.name, 80);
+      requireCondition(name.length >= 2, 400, 'Escribe tu nombre.');
+      requireCondition(typeof body.password === 'string' && body.password.length >= 8 && body.password.length <= 128, 400, 'Usa entre 8 y 128 caracteres en tu contraseña.');
+      const registration = await request('/auth/v1/signup', { method: 'POST', body: { email, password: body.password, data: { name } } });
+      requireCondition(!registration?.access_token, 503, 'Activa la confirmación por correo en Supabase para enviar códigos de registro.');
+      return { ok: true };
+    }
+    if (path === '/api/verificar') {
+      const token = text(body.code, 32);
+      requireCondition(/^\d{6}$/.test(token), 400, 'Escribe el código de seis dígitos.');
+      await request('/auth/v1/verify', { method: 'POST', body: { email, token, type: 'email' } });
+      return { ok: true };
+    }
+    if (path === '/api/reenviar') {
+      await request('/auth/v1/resend', { method: 'POST', body: { email, type: 'signup' } });
+      return { ok: true };
+    }
+    requireCondition(typeof body.password === 'string' && body.password.length <= 128, 400, 'Escribe tu contraseña.');
+    const data = await request('/auth/v1/token?grant_type=password', { method: 'POST', body: { email, password: body.password } });
+    requireCondition(verified(data.user), 403, 'Verifica tu correo antes de iniciar sesión.');
+    sessionCookies(res, data);
+    return { user: profile(data.user) };
+  }
+
+  async function saveOrder(table, user, token, req, custom) {
+    const body = await readBody(req);
+    requireRequestId(body.requestId);
+    const fields = custom ? 'id,created,details' : 'id,created,total,items';
+    const where = { user_id: 'eq.' + user.id, request_id: 'eq.' + body.requestId, select: fields, limit: '1' };
+    const [existing] = await request(tablePath(table, where), { token });
+    if (existing) return { order: existing };
+    const order = custom ? customOrder(body) : catalogOrder(body, catalog);
+    const row = custom ? order : { ...order.order, delivery: order.shipping };
+    const [created] = await request(tablePath(table, { select: fields, on_conflict: 'user_id,request_id' }), {
+      method: 'POST', admin: true, prefer: 'resolution=ignore-duplicates,return=representation',
+      body: { ...row, user_id: user.id, request_id: body.requestId },
+    });
+    if (created) return { order: created };
+    const [retried] = await request(tablePath(table, where), { token });
+    requireCondition(retried, 503, 'No se pudo confirmar el pedido. Inténtalo de nuevo.');
+    return { order: retried };
+  }
+
+  return async (req, res, path) => {
+    checkOrigin(req);
+    const method = req.method;
+    if (method === 'POST' && ['/api/registro', '/api/verificar', '/api/reenviar', '/api/entrar'].includes(path)) {
+      return accessRequest(path, req, res);
+    }
+    const current = await authSession(req, res);
+    if (method === 'GET' && path === '/api/sesion') return { user: current ? profile(current.user) : null };
+    if (method === 'POST' && path === '/api/salir') {
+      sessionCookies(res, null);
+      if (current) await request('/auth/v1/logout?scope=local', { method: 'POST', token: current.token });
+      return { ok: true };
+    }
+    requireCondition(current, 401, 'Inicia sesión para continuar.');
+    const { user, token } = current;
+    const owner = { user_id: 'eq.' + user.id };
+    if (path === '/api/favoritos' && ['GET', 'PUT'].includes(method)) {
+      if (method === 'PUT') {
+        const { id, saved } = await readBody(req);
+        requireCondition(catalog.has(id) && typeof saved === 'boolean', 400, 'Pieza inválida.');
+        if (saved) {
+          await request(tablePath('trama_favoritos', { on_conflict: 'user_id,product_id' }), {
+            method: 'POST', token, body: { product_id: id }, prefer: 'resolution=ignore-duplicates',
+          });
+        } else {
+          await request(tablePath('trama_favoritos', { ...owner, product_id: 'eq.' + id }), { method: 'DELETE', token });
+        }
+      }
+      const rows = await request(tablePath('trama_favoritos', { ...owner, select: 'product_id' }), { token });
+      return { ids: rows.map(row => row.product_id) };
+    }
+    if (path === '/api/pedidos' || path === '/api/pedidos-personalizados') {
+      const custom = path === '/api/pedidos-personalizados';
+      const table = custom ? 'trama_personalizados' : 'trama_pedidos';
+      if (method === 'POST') return saveOrder(table, user, token, req, custom);
+      if (method === 'GET') {
+        const fields = custom ? 'id,created,details' : 'id,created,total,items';
+        return { orders: await request(tablePath(table, { ...owner, select: fields, order: 'created.desc' }), { token }) };
+      }
+    }
+    throw new HttpError(404, 'Esta página no existe.');
+  };
+}
