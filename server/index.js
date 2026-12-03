@@ -293,7 +293,10 @@ export function createHandler(middleware, sendCode = env.SMTP_HOST && env.SMTP_U
     } catch (error) {
       res.statusCode = error.status ?? 500;
       if (!error.status) console.error(error);
-      res.end(JSON.stringify({ error: error.status ? error.message : 'Ocurrió un error. Inténtalo de nuevo.' }));
+      res.end(JSON.stringify({
+        error: error.status ? error.message : 'Ocurrió un error. Inténtalo de nuevo.',
+        ...(error.code === 'email_not_confirmed' && { code: error.code }),
+      }));
     }
   };
 }

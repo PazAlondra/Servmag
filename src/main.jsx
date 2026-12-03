@@ -48,7 +48,7 @@ async function api(path, method = 'GET', body) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error);
+  if (!response.ok) throw Object.assign(new Error(result.error), { code: result.code });
   return result;
 }
 
@@ -98,21 +98,25 @@ function AccountForm({ onLogin }) {
   const [mode, setMode] = useState('entrar');
   const [email, setEmail] = useState('');
   const [challenge, setChallenge] = useState('');
+  const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
 
   function changeMode(value) {
     setMode(value);
+    setCode('');
     setError('');
     setMessage('');
   }
 
   async function submit(event) {
     event.preventDefault();
+    if (busy) return;
     const fields = Object.fromEntries(new FormData(event.currentTarget));
     setBusy(true);
     setError('');
+    setMessage('');
     try {
       const result = await api(mode, 'POST', { ...fields, email, challenge });
       if (mode === 'entrar') await onLogin(result.user);
@@ -124,17 +128,24 @@ function AccountForm({ onLogin }) {
         changeMode('entrar');
         setMessage('Correo verificado. Ya puedes iniciar sesión.');
       }
-    } catch (failure) { setError(failure.message); }
+    } catch (failure) {
+      if (mode === 'entrar' && failure.code === 'email_not_confirmed') {
+        changeMode('verificar');
+      }
+      setError(failure.message);
+    }
     finally { setBusy(false); }
   }
 
   async function resend() {
+    if (busy) return;
     setBusy(true);
     setError('');
     setMessage('');
     try {
       await api('reenviar', 'POST', { email, challenge });
-      setMessage('Enviamos un nuevo código a tu correo.');
+      setCode('');
+      setMessage('Si tu cuenta está pendiente de verificar, usa el código del correo más reciente.');
     } catch (failure) { setError(failure.message); }
     finally { setBusy(false); }
   }
@@ -146,8 +157,9 @@ function AccountForm({ onLogin }) {
     </div>}
     <form key={mode} onSubmit={submit} className="form-stack">
       {mode === 'verificar' ? <>
-        <p>Escribe el código de seis dígitos que enviamos a <strong>{email}</strong>.</p>
-        <label>Código de verificación<input name="code" required inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} /></label>
+        <p>Escribe el código de seis dígitos del correo más reciente enviado a <strong>{email}</strong>.</p>
+        <label>Código de verificación<input name="code" required inputMode="numeric" autoComplete="one-time-code"
+          pattern="[0-9]{6}" value={code} readOnly={busy} onChange={event => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))} /></label>
       </> : <>
         {mode === 'registro' && <label>Nombre<input name="name" required minLength={2} maxLength={80} autoComplete="name" /></label>}
         <label>Correo electrónico<input type="email" name="email" value={email} onChange={event => setEmail(event.target.value)} required maxLength={254} autoComplete="email" /></label>
@@ -158,7 +170,7 @@ function AccountForm({ onLogin }) {
       {message && <p className="success" role="status">{message}</p>}
       <button className="primary" disabled={busy}>{busy ? 'Un momento…' : { entrar: 'Iniciar sesión', registro: 'Enviar código', verificar: 'Verificar correo' }[mode]}</button>
       {mode === 'verificar' && <div className="form-actions">
-        <button type="button" className="text-button" onClick={() => changeMode('registro')} disabled={busy}>Cambiar correo</button>
+        <button type="button" className="text-button" onClick={() => changeMode('entrar')} disabled={busy}>Volver a iniciar sesión</button>
         <button type="button" className="text-button" onClick={resend} disabled={busy}>Reenviar código</button>
       </div>}
     </form>
@@ -210,25 +222,15 @@ function HeroGallery({ openDetail }) {
   return <figure className="hero-image" aria-label="Galería de portada" onKeyDown={handleKeys}>
     <img className="hero-photo" key={item.id} src={item.image} style={{ objectPosition: focalPoints[item.id] }}
       alt={item.name} fetchPriority={index === 0 ? 'high' : 'auto'} />
-    <figcaption>
+    <figcaption className="hero-image-caption">
       <button type="button" className="hero-caption" onClick={() => openDetail(item, heroItems)}>
         <span aria-live={playing ? 'off' : 'polite'}>{item.name}</span><ZoomIn size={17} aria-hidden="true" />
       </button>
-    </figcaption>
-    <div className="hero-controls" role="group" aria-label="Cambiar foto de portada">
-      <button type="button" className="gallery-arrow" aria-label="Foto anterior" onClick={() => move(-1)}><ChevronLeft size={17} /></button>
-      <div className="hero-thumbs">
-        {heroItems.map((photo, option) => <button type="button" key={photo.id} aria-label={`Mostrar ${photo.name}`}
-          aria-pressed={index === option} onClick={() => setIndex(option)}>
-          <img src={photo.thumbnail} alt="" width="38" height="38" />
-        </button>)}
-      </div>
-      <button type="button" className="gallery-arrow" aria-label="Foto siguiente" onClick={() => move(1)}><ChevronRight size={17} /></button>
-      <button type="button" className="gallery-arrow gallery-playback"
+      {heroItems.length > 1 && <button type="button" className="hero-playback"
         aria-label={playing ? 'Pausar rotación' : 'Reanudar rotación'} onClick={() => setPlaying(value => !value)}>
         {playing ? <Pause size={16} aria-hidden="true" /> : <Play size={16} aria-hidden="true" />}
-      </button>
-    </div>
+      </button>}
+    </figcaption>
   </figure>;
 }
 

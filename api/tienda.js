@@ -56,7 +56,10 @@ export function createVercelHandler(env = process.env, suppliedRoute) {
     } catch (error) {
       if (!error.status) console.error('Error en la API de Trama de Mesa:', error);
       return Response.json(
-        { error: error.status ? error.message : 'Ocurrió un error. Inténtalo de nuevo.' },
+        {
+          error: error.status ? error.message : 'Ocurrió un error. Inténtalo de nuevo.',
+          ...(error.code === 'email_not_confirmed' && { code: error.code }),
+        },
         { status: error.status ?? 500, headers },
       );
     }

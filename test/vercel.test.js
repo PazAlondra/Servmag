@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createVercelHandler } from '../api/tienda.js';
-import { createSupabaseRoute } from '../server/supabase.js';
+import { createSupabaseRoute, supabaseRequest } from '../server/supabase.js';
 
 const site = 'https://tienda-prueba.vercel.app';
 const config = { url: 'https://example.supabase.co', publishable: 'sb_publishable_test', secret: 'sb_secret_test' };
@@ -52,4 +52,13 @@ test('una API sin Supabase configurado responde sin intentar abrir SQLite', asyn
     assert.match((await response.json()).error, /Supabase/);
   }
   assert.equal((await handler(new Request(site + '/api/tienda?endpoint=ajena'))).status, 404);
+});
+
+test('Vercel informa a la web cuando el correo todavía falta por confirmar', async () => {
+  const upstream = supabaseRequest(config, async () => Response.json({ error_code: 'email_not_confirmed' }, { status: 400 }));
+  const handler = createVercelHandler(env, createSupabaseRoute(config, new Map(), upstream));
+  const response = await handler(new Request(site + '/api/entrar', credentials(site)));
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).code, 'email_not_confirmed');
+  assert.deepEqual(response.headers.getSetCookie(), []);
 });

@@ -1,17 +1,30 @@
-# Supabase para Trama de Mesa
+# Supabase para ServimaG
 
 La tienda y la app Android pueden compartir las cuentas de Supabase Auth y las mismas tablas. Los permisos de base de datos se controlan con RLS, las políticas de seguridad por fila de Postgres.
 
 ## Activar la conexión
 
 1. Usa un proyecto de Supabase dedicado a la tienda. Ejecuta [esquema.sql](esquema.sql) una sola vez en su SQL Editor.
-2. En Authentication, activa la confirmación de correo. Configura el SMTP personalizado y pon `{{ .Token }}` en la plantilla **Confirm signup** para enviar el código que solicita la tienda. Si usas Gmail, configura allí el mismo remitente y la contraseña de aplicación que generaste. Mantén la longitud del código en seis dígitos.
+2. En Authentication, activa la confirmación de correo y configura el SMTP y la plantilla como se indica abajo.
 3. En el archivo `.env` de la tienda, guarda `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` y `SUPABASE_SECRET_KEY` del mismo proyecto. Guarda la clave privada únicamente en el servidor de la tienda.
 4. Ejecuta `npm.cmd run catalogo:supabase` para importar las fichas del catálogo y reinicia el servidor. Repite la sincronización al editar o agregar piezas en `catalogo.json`. La sincronización agrega o actualiza fichas por ID.
 
 Con esas variables vacías, continúa el modo local de SQLite y se usa el SMTP de `.env`. En modo Supabase el correo de registro lo envía Supabase Auth. Las cuentas y pedidos que ya existan en SQLite requerirán una importación antes de cambiar a Supabase. Los dos almacenes son independientes.
 
 [SMTP personalizado de Supabase](https://supabase.com/docs/guides/auth/auth-smtp) · [Plantillas de correo](https://supabase.com/docs/guides/auth/auth-email-templates)
+
+## Verificación por código con Gmail
+
+1. En **Authentication → Emails → SMTP Settings**, activa **Enable custom SMTP**. Usa `smtp.gmail.com`, puerto `587`, la dirección completa de Gmail como **Sender email address** y **Username**, la contraseña de aplicación de Google como **Password** y `ServimaG` como **Sender name**. Guarda la configuración.
+2. En **Authentication → Emails → Templates → Confirm signup**, usa el asunto `Tu código de verificación | ServimaG` y este cuerpo HTML:
+
+   ```html
+   <h2>Verifica tu correo para ServimaG</h2>
+   <p>Introduce este código en la tienda:</p>
+   <p><strong>{{ .Token }}</strong></p>
+   ```
+
+3. En el proveedor **Email**, conserva **Confirm email** activado y la longitud del código en seis dígitos. Solicita un nuevo código desde la web y úsalo antes de pedir otro.
 
 ## Conectar desde Android Studio
 

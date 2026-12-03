@@ -39,17 +39,21 @@ export function supabaseRequest(config, send = fetch) {
       const messages = {
         email_not_confirmed: 'Verifica tu correo antes de iniciar sesión.',
         invalid_credentials: 'Correo o contraseña incorrectos.',
-        otp_expired: 'El código venció o es incorrecto. Solicita otro código.',
+        otp_expired: 'El código es incorrecto o venció. Usa el código del correo más reciente o solicita otro.',
         over_email_send_rate_limit: 'Espera un momento antes de pedir otro código.',
+        over_request_rate_limit: 'Hubo demasiados intentos. Espera un momento y vuelve a intentarlo.',
         email_address_not_authorized: 'El envío de correo todavía necesita un SMTP personalizado en Supabase.',
+        email_provider_disabled: 'El registro por correo todavía no está habilitado en Supabase.',
         weak_password: 'La contraseña no cumple los requisitos de seguridad.',
         user_already_exists: 'Ya existe una cuenta. Inicia sesión.',
         email_exists: 'Ya existe una cuenta. Inicia sesión.',
       };
-      throw new HttpError(
+      const error = new HttpError(
         response.status >= 500 ? 503 : response.status,
         messages[code] ?? (path.startsWith('/auth/') ? 'Supabase no pudo completar la solicitud de acceso.' : 'Supabase no pudo completar la operación.'),
       );
+      if (code === 'email_not_confirmed') error.code = code;
+      throw error;
     }
     return data;
   };
@@ -138,7 +142,8 @@ export function createSupabaseRoute(config, catalog, request = supabaseRequest(c
     if (path === '/api/verificar') {
       const token = text(body.code, 32);
       requireCondition(/^\d{6}$/.test(token), 400, 'Escribe el código de seis dígitos.');
-      await request('/auth/v1/verify', { method: 'POST', body: { email, token, type: 'email' } });
+      const confirmation = await request('/auth/v1/verify', { method: 'POST', body: { email, token, type: 'email' } });
+      requireCondition(verified(confirmation?.user), 502, 'Supabase no confirmó el correo. Intenta iniciar sesión o solicita otro código.');
       return { ok: true };
     }
     if (path === '/api/reenviar') {

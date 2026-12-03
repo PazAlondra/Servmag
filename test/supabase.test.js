@@ -56,17 +56,24 @@ test('un pedido Android requiere correo verificado y usa el precio y usuario del
   assert.ok(!('delivery' in result.order));
 });
 
-test('el registro de Supabase confirma por código y la web guarda la sesión en cookies HttpOnly', async () => {
+test('el registro permite reenviar y confirma el código antes de iniciar sesión con cookies HttpOnly', async () => {
   const route = createSupabaseRoute(config, new Map(), async (path, options) => {
-    if (path === '/auth/v1/verify') {
-      assert.deepEqual(options.body, { email: user.email, type: 'email', token: '084261' });
+    if (path === '/auth/v1/resend') {
+      assert.deepEqual(options.body, { email: user.email, type: 'signup' });
       return {};
+    }
+    if (path === '/auth/v1/verify') {
+      assert.equal(options.body.email, user.email);
+      assert.equal(options.body.type, 'email');
+      return { user: options.body.token === '084261' ? user : { ...user, email_confirmed_at: null } };
     }
     assert.equal(path, '/auth/v1/token?grant_type=password');
     return { user, expires_in: 3600, access_token: 'jwt', refresh_token: 'refresh' };
   });
   let cookies;
   const response = { setHeader: (name, value) => { assert.equal(name, 'Set-Cookie'); cookies = value; } };
+  assert.deepEqual(await route(request({ email: user.email }), response, '/api/reenviar'), { ok: true });
+  await assert.rejects(() => route(request({ email: user.email, code: '012345' }), response, '/api/verificar'), { status: 502 });
   assert.deepEqual(await route(request({ email: user.email, code: '084261' }), response, '/api/verificar'), { ok: true });
   assert.equal(cookies, undefined);
   const result = await route(request({ email: user.email, password: 'un-password' }), response, '/api/entrar');
