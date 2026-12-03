@@ -28,8 +28,8 @@ const catalogView = new URLSearchParams(location.search).get('vista');
 const isCustomPage = pagePath === '/pedidos-personalizados';
 const isWelcome = !pagePath && location.hash !== '#coleccion' && catalogView !== 'favoritos';
 const catalogPage = '/coleccion#coleccion';
-if (isCustomPage) document.title = 'Pedidos personalizados | Trama de Mesa';
-if (pagePath === '/coleccion') document.title = 'Colección | Trama de Mesa';
+if (isCustomPage) document.title = 'Pedidos personalizados | ServimaG';
+if (pagePath === '/coleccion') document.title = 'Colección | ServimaG';
 const formatPrice = cents => new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN', maximumFractionDigits: 0 }).format(cents / 100);
 const normalize = value => value.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
 const pageSize = 12;
@@ -471,7 +471,7 @@ function App() {
     <a className="skip-link" href={isWelcome ? '#bienvenida' : isCustomPage ? '#personalizar' : '#coleccion'}>Saltar al contenido</a>
     <header className="site-header">
       <div className="shell header-inner">
-        <a className="brand" href="/" aria-label="Trama de Mesa, inicio"><Stitch /><span>Trama de Mesa</span></a>
+        <a className="brand" href="/" aria-label="ServimaG, inicio"><Stitch /><span>ServimaG</span></a>
         <div className="header-actions">
           <button type="button" className="header-action" aria-label={user ? 'Mi cuenta' : 'Iniciar sesión'} title={user ? 'Mi cuenta' : 'Iniciar sesión'} onClick={openAccount}>
             <UserRound size={19} /><span className="action-label">{user ? 'Mi cuenta' : 'Entrar'}</span>
@@ -544,7 +544,7 @@ function App() {
 
     {!isWelcome && <footer>
       <div className="shell footer-inner">
-        <a className="brand" href="/"><Stitch /><span>Trama de Mesa</span></a>
+        <a className="brand" href="/"><Stitch /><span>ServimaG</span></a>
         <span>Bordados y tejidos para la mesa</span>
         <button type="button" className="text-button" onClick={() => goToCatalog()}>Ver colección</button>
       </div>
