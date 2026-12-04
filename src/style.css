@@ -172,9 +172,29 @@ footer { background: var(--ink); color: #eaf0f0; }
 .detail-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; padding-top: 18px; }
 .detail-actions > div { flex: 1; min-width: 80px; }
 .detail-actions p { font-weight: 700; margin-top: 4px; }
-.account-tabs { display: grid; grid-template-columns: 1fr 1fr; margin-bottom: 17px; gap: 6px; padding: 4px; background: #e9efed; border-radius: 5px; }
-.account-tabs button { background: transparent; border: 0; border-radius: 4px; padding: 10px 6px; color: #334753; }
-.account-tabs button[aria-pressed=true] { background: white; color: var(--blue); font-weight: 650; }
+.account-dialog { width: min(720px, calc(100% - 28px)); border-color: #ffffff80; border-radius: 18px; background: var(--surface); box-shadow: 0 26px 90px #01051f4f; }
+.account-dialog::backdrop { background: #01051fa1; backdrop-filter: blur(4px); }
+.account-dialog .dialog-inner { position: relative; display: grid; grid-template-columns: minmax(185px, .75fr) minmax(0, 1.25fr); padding: 0; }
+.account-dialog .dialog-heading { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 12px; margin: 0; padding: 34px 28px; background: radial-gradient(ellipse at 12% 0, var(--teal), transparent 78%), linear-gradient(145deg, var(--blue), var(--ink)); color: white; }
+.account-dialog .dialog-heading h2 { font-size: clamp(2.1rem, 4vw, 3.15rem); }
+.account-mark { display: flex; gap: 9px; align-items: center; color: #e1efef; font-size: .9rem; font-weight: 650; }
+.account-mark svg { width: 32px; height: 32px; }
+.account-dialog .dialog-heading > .icon-button { position: absolute; top: 9px; right: 9px; color: var(--denim); z-index: 1; }
+.account-content { min-width: 0; padding: 42px clamp(21px, 5vw, 39px) 32px; }
+.account-content h3 { margin-bottom: 15px; font: 400 clamp(1.7rem, 4vw, 2.2rem)/1.08 var(--serif); letter-spacing: -.04em; color: var(--ink); }
+.account-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 17px; gap: 4px; padding: 4px; background: #edf2f2; border-radius: 10px; }
+.account-tabs button { min-height: 40px; background: transparent; border: 0; border-radius: 7px; padding: 6px; color: var(--denim); font-size: .89rem; font-weight: 600; }
+.account-tabs button:hover:enabled { color: var(--blue); }
+.account-tabs button[aria-pressed=true] { background: white; color: var(--blue); box-shadow: 0 1px 4px #01051f16; font-weight: 700; }
+.account-field { display: grid; gap: 5px; }
+.account-form .account-input { display: flex; align-items: center; min-height: 47px; padding-inline: 12px 4px; border: 1px solid #c1cdd0; border-radius: 9px; background: white; color: var(--teal); }
+.account-form .account-input:focus-within { border-color: var(--teal); box-shadow: 0 0 0 3px #387b8226; }
+.account-form .account-input > svg { flex: none; }
+.account-form .account-input input { min-width: 0; flex: 1; border: 0; outline: none; background: transparent; }
+.account-input .icon-button { color: var(--denim); }
+.account-instructions { background: #e9f3f2; padding: 12px 14px; border-radius: 9px; }
+.account-form .account-submit { min-height: 48px; border-radius: 9px; margin-top: 2px; }
+.account-form .form-actions { font-size: .86rem; line-height: 1.55; color: var(--blue); }
 .form-stack { display: grid; gap: 14px; }
 .form-stack p { line-height: 1.5; color: #475a65; overflow-wrap: anywhere; }
 .form-stack label { display: grid; gap: 6px; font-weight: 600; font-size: .92rem; }
@@ -245,6 +265,15 @@ footer { background: var(--ink); color: #eaf0f0; }
 .custom-confirm > svg { color: var(--teal); }
 .custom-confirm p { max-width: 48ch; line-height: 1.55; }
 .custom-error { color: #821e32; }
+
+@media (max-width: 600px) {
+  .account-dialog .dialog-inner { grid-template-columns: minmax(0, 1fr); }
+  .account-dialog .dialog-heading { min-height: 72px; flex-direction: row; align-items: center; justify-content: flex-start; flex-wrap: wrap; gap: 8px 14px; padding: 12px 54px 12px 18px; }
+  .account-dialog .dialog-heading h2 { font-size: 1.64rem; }
+  .account-mark svg { width: 25px; height: 25px; }
+  .account-dialog .dialog-heading > .icon-button { color: white; }
+  .account-content { padding: 20px 18px 24px; }
+}
 
 @media (max-width: 1050px) {
   .shell { width: calc(100% - 64px); }

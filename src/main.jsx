@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  Check, ChevronLeft, ChevronRight, Heart, LayoutGrid, LogOut,
+  ArrowRight, Check, ChevronLeft, ChevronRight, Eye, EyeOff, Heart, KeyRound, LayoutGrid, LockKeyhole, LogOut, Mail,
   Minus, Package, Pause, Play, Plus, Search, ShoppingBag, Sparkles, UserRound, X, ZoomIn, ZoomOut,
 } from 'lucide-react';
 import products from '../catalogo.json';
@@ -68,7 +68,7 @@ function ThreadSpool() {
   </svg>;
 }
 
-function Dialog({ title, close, children, drawer = false }) {
+function Dialog({ title, close, children, drawer = false, className = '', headingMark }) {
   const ref = useRef(null);
   useEffect(() => {
     const dialog = ref.current;
@@ -81,11 +81,12 @@ function Dialog({ title, close, children, drawer = false }) {
       if (focused instanceof HTMLElement) focused.focus();
     };
   }, []);
-  return <dialog ref={ref} className={drawer ? 'dialog drawer' : 'dialog'}
+  return <dialog ref={ref} className={['dialog', drawer && 'drawer', className].filter(Boolean).join(' ')}
     aria-labelledby="dialog-title" onCancel={event => { event.preventDefault(); close(); }}
     onClick={event => { if (event.target === event.currentTarget) close(); }}>
     <div className="dialog-inner">
       <div className="dialog-heading">
+        {headingMark}
         <h2 id="dialog-title" aria-live="polite">{title}</h2>
         <button type="button" className="icon-button" onClick={close} aria-label="Cerrar"><X size={22} /></button>
       </div>
@@ -94,11 +95,23 @@ function Dialog({ title, close, children, drawer = false }) {
   </dialog>;
 }
 
+function AccountField({ name, label, icon: Icon, action, ...input }) {
+  return <div className="account-field">
+    <label htmlFor={`account-${name}`}>{label}</label>
+    <div className="account-input">
+      <Icon size={18} aria-hidden="true" />
+      <input id={`account-${name}`} name={name} {...input} />
+      {action}
+    </div>
+  </div>;
+}
+
 function AccountForm({ onLogin }) {
   const [mode, setMode] = useState('entrar');
   const [email, setEmail] = useState('');
   const [challenge, setChallenge] = useState('');
   const [code, setCode] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -110,6 +123,7 @@ function AccountForm({ onLogin }) {
     }
     setMode(value);
     setCode('');
+    setShowPassword(false);
     setError('');
     setMessage('');
   }
@@ -160,31 +174,43 @@ function AccountForm({ onLogin }) {
     finally { setBusy(false); }
   }
 
-  return <>
-    {mode !== 'verificar' && <div className="account-tabs" aria-label="Opciones de cuenta">
+  const title = { entrar: 'Iniciar sesión', registro: 'Crear una cuenta', verificar: 'Verifica tu correo' }[mode];
+  return <div className="account-content">
+    <h3>{title}</h3>
+    {mode !== 'verificar' && <div className="account-tabs" role="group" aria-label="Opciones de cuenta">
       <button type="button" aria-pressed={mode === 'entrar'} disabled={busy} onClick={() => changeMode('entrar')}>Iniciar sesión</button>
       <button type="button" aria-pressed={mode === 'registro'} disabled={busy} onClick={() => changeMode('registro')}>Registrarme</button>
     </div>}
-    <form key={mode} onSubmit={submit} className="form-stack">
+    <form key={mode} onSubmit={submit} className="form-stack account-form" aria-busy={busy}>
       {mode === 'verificar' ? <>
-        <p>Escribe el código de seis dígitos del correo más reciente enviado a <strong>{email}</strong>.</p>
-        <label>Código de verificación<input name="code" required inputMode="numeric" autoComplete="one-time-code"
-          pattern="[0-9]{6}" value={code} readOnly={busy} onChange={event => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))} /></label>
+        <p className="account-instructions">Escribe el código de seis dígitos del correo más reciente enviado a <strong>{email}</strong>.</p>
+        <AccountField name="code" label="Código de verificación" icon={KeyRound} required inputMode="numeric" autoComplete="one-time-code"
+          pattern="[0-9]{6}" value={code} readOnly={busy} autoFocus onChange={event => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))} />
       </> : <>
-        {mode === 'registro' && <label>Nombre<input name="name" required minLength={2} maxLength={80} autoComplete="name" /></label>}
-        <label>Correo electrónico<input type="email" name="email" value={email} onChange={event => setEmail(event.target.value)} required maxLength={254} autoComplete="email" /></label>
-        <label>Contraseña<input type="password" name="password" required minLength={mode === 'registro' ? 8 : undefined} maxLength={128} autoComplete={mode === 'registro' ? 'new-password' : 'current-password'} /></label>
-        {mode === 'registro' && <small>Usa al menos 8 caracteres. Te enviaremos un código para verificar tu correo.</small>}
+        {mode === 'registro' && <AccountField name="name" label="Nombre" icon={UserRound} required minLength={2} maxLength={80} autoComplete="name" autoFocus />}
+        <AccountField name="email" label="Correo electrónico" icon={Mail} type="email" value={email} onChange={event => setEmail(event.target.value)}
+          required maxLength={254} autoComplete="email" autoFocus={mode === 'entrar'} />
+        <AccountField name="password" label="Contraseña" icon={LockKeyhole} type={showPassword ? 'text' : 'password'} required
+          minLength={mode === 'registro' ? 8 : undefined} maxLength={128} autoComplete={mode === 'registro' ? 'new-password' : 'current-password'}
+          aria-describedby={mode === 'registro' ? 'account-password-help' : undefined}
+          action={<button type="button" className="icon-button" onClick={() => setShowPassword(value => !value)}
+            aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}>
+            {showPassword ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
+          </button>} />
+        {mode === 'registro' && <small id="account-password-help">Usa al menos 8 caracteres. Te enviaremos un código para verificar tu correo.</small>}
       </>}
       {error && <p className="error" role="alert">{error}</p>}
       {message && <p className="success" role="status">{message}</p>}
-      <button className="primary" disabled={busy}>{busy ? 'Un momento…' : { entrar: 'Iniciar sesión', registro: 'Enviar código', verificar: 'Verificar correo' }[mode]}</button>
+      <button className="primary account-submit" disabled={busy}>
+        {busy ? 'Un momento…' : { entrar: 'Iniciar sesión', registro: 'Enviar código', verificar: 'Verificar correo' }[mode]}
+        {!busy && <ArrowRight size={17} aria-hidden="true" />}
+      </button>
       {mode === 'verificar' && <div className="form-actions">
         <button type="button" className="text-button" onClick={() => changeMode('entrar')} disabled={busy}>Volver a iniciar sesión</button>
         <button type="button" className="text-button" onClick={resend} disabled={busy}>Reenviar código</button>
       </div>}
     </form>
-  </>;
+  </div>;
 }
 
 function ProductCard({ item, saved, onDetail, onFavorite, onAdd }) {
@@ -579,7 +605,9 @@ function App() {
       </div>
     </Dialog>}
 
-    {modal === 'account' && <Dialog title={user ? 'Mi cuenta' : 'Tu cuenta'} close={() => showModal(null)}>
+    {modal === 'account' && <Dialog title={user ? 'Mi cuenta' : 'Tu cuenta'} close={() => showModal(null)}
+      className={user ? '' : 'account-dialog'}
+      headingMark={!user && <div className="account-mark"><Stitch /><span>ServimaG</span></div>}>
       {!user ? <AccountForm onLogin={login} /> : <div className="form-stack">
         <p><strong>{user.name}</strong><br />{user.email}</p>
         <h3>Mis pedidos</h3>
