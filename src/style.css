@@ -195,6 +195,26 @@ footer { background: var(--ink); color: #eaf0f0; }
 .account-instructions { background: #e9f3f2; padding: 12px 14px; border-radius: 9px; }
 .account-form .account-submit { min-height: 48px; border-radius: 9px; margin-top: 2px; }
 .account-form .form-actions { font-size: .86rem; line-height: 1.55; color: var(--blue); }
+.sales-dialog { width: min(700px, calc(100% - 28px)); }
+.sales-panel, .sales-conversation { display: grid; gap: 14px; }
+.sales-toolbar, .sales-order-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.sales-toolbar .account-tabs { margin-bottom: 0; flex: 1; }
+.sales-order { display: grid; gap: 10px; border: 1px solid #d1dddd; border-radius: 10px; background: var(--surface); padding: clamp(13px, 3vw, 21px); overflow-wrap: anywhere; }
+.sales-order h3 { font: 400 1.38rem/1.1 var(--serif); color: var(--blue); }
+.sales-order small { color: var(--denim); }
+.sales-order address { margin: 0; padding: 9px 12px; background: #ebf1f1; border-radius: 7px; font-style: normal; line-height: 1.5; }
+.sales-actions, .sales-swatches { display: flex; flex-wrap: wrap; gap: 8px; }
+.sales-swatches span { display: inline-flex; align-items: center; gap: 5px; font-size: .79rem; color: var(--denim); }
+.sales-swatches i { width: 15px; height: 15px; border-radius: 50%; border: 1px solid #959eaa; }
+.sales-status, .stock-status { font-size: .78rem; font-weight: 650; color: #5b4050; }
+.sales-status { background: #ece5e9; padding: 5px 8px; border-radius: 6px; }
+.sales-status[data-status=enviado], .sales-status[data-status=recibido] { color: #244f54; background: #deeeea; }
+.sales-lines { display: grid; gap: 4px; padding-left: 20px; margin: 0; }
+.sales-messages { display: grid; gap: 7px; max-height: min(36dvh, 310px); overflow: auto; }
+.sales-messages article { margin-right: 12%; border-left: 2px solid var(--denim); padding: 8px 10px; background: #edf1f5; border-radius: 6px; }
+.sales-messages article[data-sender=vendedor] { margin-right: 0; margin-left: 12%; border-color: var(--teal); background: #e6f2ef; }
+.sales-messages p { overflow-wrap: anywhere; white-space: pre-wrap; }
+.sales-error, .sales-empty { padding: 10px 12px; }
 .form-stack { display: grid; gap: 14px; }
 .form-stack p { line-height: 1.5; color: #475a65; overflow-wrap: anywhere; }
 .form-stack label { display: grid; gap: 6px; font-weight: 600; font-size: .92rem; }

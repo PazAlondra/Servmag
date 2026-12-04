@@ -2,10 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   ArrowRight, Check, ChevronLeft, ChevronRight, Eye, EyeOff, Heart, KeyRound, LayoutGrid, LockKeyhole, LogOut, Mail,
-  Minus, Package, Pause, Play, Plus, Search, ShoppingBag, Sparkles, UserRound, X, ZoomIn, ZoomOut,
+  Minus, Pause, Play, Plus, Search, ShoppingBag, Sparkles, Store, UserRound, X, ZoomIn, ZoomOut,
 } from 'lucide-react';
 import products from '../catalogo.json';
-import { tipos } from '../personalizados.js';
+import GestionPedidos from './gestion-pedidos.jsx';
 import Personalizar from './personalizar.jsx';
 import { christmasPhotos, featured, focalPoints } from './seleccion.js';
 import './style.css';
@@ -213,7 +213,7 @@ function AccountForm({ onLogin }) {
   </div>;
 }
 
-function ProductCard({ item, saved, onDetail, onFavorite, onAdd }) {
+function ProductCard({ item, saved, unavailable, onDetail, onFavorite, onAdd }) {
   return <article className="product-card">
     <div className="product-photo">
       <button type="button" className="photo-button" onClick={onDetail} aria-label={`Ver ${item.name}`}>
@@ -227,8 +227,9 @@ function ProductCard({ item, saved, onDetail, onFavorite, onAdd }) {
         <span className="product-category">{categoryName[item.category]}</span>
         <h3><button type="button" className="plain" onClick={onDetail}>{item.name}</button></h3>
         <p>{formatPrice(item.price)} <span>MXN</span></p>
+        {unavailable && <span className="stock-status">No disponible</span>}
       </div>
-      <button type="button" className="icon-button quick-add" onClick={onAdd} aria-label={`Agregar ${item.name} a la bolsa`}><Plus size={20} /></button>
+      <button type="button" className="icon-button quick-add" onClick={onAdd} disabled={unavailable} aria-label={`Agregar ${item.name} a la bolsa`}><Plus size={20} /></button>
     </div>
   </article>;
 }
@@ -316,8 +317,10 @@ function App() {
   const [detail, setDetail] = useState(null);
   const [detailItems, setDetailItems] = useState([]);
   const [toast, setToast] = useState('');
-  const [orders, setOrders] = useState([]);
-  const [customOrders, setCustomOrders] = useState([]);
+  const [sellerEmail, setSellerEmail] = useState(null);
+  const [stock, setStock] = useState(null);
+  const seller = Boolean(user && sellerEmail === user.email);
+  const available = id => stock ? stock[id] ?? 0 : 20;
   const [receipt, setReceipt] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -331,11 +334,23 @@ function App() {
     api('sesion').then(async ({ user: sessionUser }) => {
       if (!active || !sessionUser) return;
       setUser(sessionUser);
+      api('vendedor').then(data => { if (active && data.vendedor) setSellerEmail(sessionUser.email); }).catch(() => {});
       if (catalogView === 'favoritos') setFavoriteView(true);
       const result = await api('favoritos');
       if (active) setFavorites(result.ids);
     }).catch(() => {}).finally(() => { if (active) setSessionLoading(false); });
     return () => { active = false; };
+  }, []);
+  async function refreshStock() {
+    try { setStock((await api('disponibilidad')).stock); } catch { /* La disponibilidad se comprueba al enviar. */ }
+  }
+  useEffect(() => {
+    refreshStock();
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') refreshStock();
+    }, 15000);
+    window.addEventListener('focus', refreshStock);
+    return () => { clearInterval(timer); window.removeEventListener('focus', refreshStock); };
   }, []);
   useEffect(() => {
     if (location.hash !== '#coleccion' || !catalogRef.current) return;
@@ -440,6 +455,7 @@ function App() {
   const currentPage = Math.min(page, totalPages);
   const currentItems = results.slice((currentPage - 1) * pageSize, currentPage * pageSize);
   const lines = Object.entries(bag).map(([id, quantity]) => ({ item: productMap.get(id), quantity }));
+  const stockChanged = lines.some(({ item, quantity }) => quantity > available(item.id));
   const count = lines.reduce((total, line) => total + line.quantity, 0);
   const subtotal = lines.reduce((total, line) => total + line.quantity * line.item.price, 0);
   const hasFilters = category !== 'todos' || Boolean(theme) || Boolean(query.trim()) || sort !== 'featured';
@@ -480,6 +496,10 @@ function App() {
 
   async function changeQuantity(id, change, remove = false) {
     if (bagStatus === 'loading' || guestImporting.current) return false;
+    if (change > 0 && (bag[id] ?? 0) >= available(id)) {
+      setToast('No hay más unidades disponibles de esta pieza.');
+      return false;
+    }
     if (bagStatus === 'shared') {
       const email = user.email;
       setBagPending(value => value + 1);
@@ -538,6 +558,11 @@ function App() {
   async function login(account) {
     setUser(account);
     showModal(afterLogin?.checkout ? 'checkout' : null);
+    api('vendedor').then(data => {
+      if (!data.vendedor) return;
+      setSellerEmail(account.email);
+      if (!afterLogin) setModal(current => current === null ? 'sales' : current);
+    }).catch(() => {});
     try {
       const result = await api('favoritos');
       const item = afterLogin?.favorite;
@@ -552,19 +577,9 @@ function App() {
     setAfterLogin(null);
   }
 
-  async function openAccount() {
+  function openAccount() {
     if (!user) { askToLogin(null); return; }
     showModal('account');
-    setOrders([]);
-    setCustomOrders([]);
-    setBusy(true);
-    try {
-      const [regular, custom] = await Promise.all([api('pedidos'), api('pedidos-personalizados')]);
-      setOrders(regular.orders);
-      setCustomOrders(custom.orders);
-    }
-    catch (failure) { setError(failure.message); }
-    finally { setBusy(false); }
   }
 
   async function signOut() {
@@ -575,8 +590,7 @@ function App() {
       setAccountBag(null);
       setUser(null);
       setFavorites([]);
-      setOrders([]);
-      setCustomOrders([]);
+      setSellerEmail(null);
       setFavoriteView(false);
       showModal(null);
     } catch (failure) { setError(failure.message); }
@@ -585,7 +599,7 @@ function App() {
 
   async function placeOrder(event) {
     event.preventDefault();
-    if (bagStatus === 'loading' || bagPending || guestImporting.current || !lines.length) return;
+    if (bagStatus === 'loading' || bagPending || guestImporting.current || !lines.length || stockChanged) return;
     const delivery = Object.fromEntries(new FormData(event.currentTarget));
     const items = lines.map(({ item, quantity }) => ({ id: item.id, quantity }));
     const signature = JSON.stringify({ items, delivery, email: user.email });
@@ -599,10 +613,14 @@ function App() {
       else updateGuestBag({});
       setOrderDraft(null);
       setReceipt(result.order);
+      refreshStock();
       showModal('receipt');
     } catch (failure) {
       setError(failure.message);
-      if (failure.status === 409 && bagStatus === 'shared') readAccountBag(user.email);
+      if (failure.status === 409) {
+        refreshStock();
+        if (bagStatus === 'shared') readAccountBag(user.email);
+      }
     }
     finally { setBusy(false); }
   }
@@ -613,6 +631,9 @@ function App() {
       <div className="shell header-inner">
         <a className="brand" href="/" aria-label="ServimaG, inicio"><Stitch /><span>ServimaG</span></a>
         <div className="header-actions">
+          {seller && <button type="button" className="header-action" aria-label="Modo vendedor" title="Modo vendedor" onClick={() => showModal('sales')}>
+            <Store size={19} /><span className="action-label">Ventas</span>
+          </button>}
           <button type="button" className="header-action" aria-label={user ? 'Mi cuenta' : 'Iniciar sesión'} title={user ? 'Mi cuenta' : 'Iniciar sesión'} onClick={openAccount}>
             <UserRound size={19} /><span className="action-label">{user ? 'Mi cuenta' : 'Entrar'}</span>
           </button>
@@ -671,7 +692,7 @@ function App() {
             ? <button className="secondary" onClick={() => goToCatalog()}>Ver toda la colección</button>
             : <button className="secondary" onClick={clearFilters}>Restablecer filtros</button>}
         </div> : <div className="product-grid">
-          {currentItems.map(item => <ProductCard key={item.id} item={item} saved={favorites.includes(item.id)} onAdd={() => add(item)}
+          {currentItems.map(item => <ProductCard key={item.id} item={item} unavailable={available(item.id) === 0} saved={favorites.includes(item.id)} onAdd={() => add(item)}
             onFavorite={() => favorite(item)} onDetail={() => openDetail(item)} />)}
         </div>}
         {totalPages > 1 && <nav className="pagination" aria-label="Páginas del catálogo">
@@ -703,29 +724,25 @@ function App() {
       <div className="detail-actions">
         <div><span className="product-category">{categoryName[detail.category]}</span><p>{formatPrice(detail.price)} MXN</p></div>
         <button type="button" className={`icon-button ${favorites.includes(detail.id) ? 'saved' : ''}`} aria-label="Guardar como favorito" aria-pressed={favorites.includes(detail.id)} onClick={() => favorite(detail)}><Heart size={20} /></button>
-        <button type="button" className="primary" onClick={() => { add(detail); showModal('bag'); }}>Agregar a la bolsa</button>
+        <button type="button" className="primary" disabled={available(detail.id) === 0}
+          onClick={() => { add(detail); showModal('bag'); }}>{available(detail.id) === 0 ? 'No disponible' : 'Agregar a la bolsa'}</button>
       </div>
     </Dialog>}
 
     {modal === 'account' && <Dialog title={user ? 'Mi cuenta' : 'Tu cuenta'} close={() => showModal(null)}
-      className={user ? '' : 'account-dialog'}
+      className={user ? 'sales-dialog' : 'account-dialog'}
       headingMark={!user && <div className="account-mark"><Stitch /><span>ServimaG</span></div>}>
       {!user ? <AccountForm onLogin={login} /> : <div className="form-stack">
         <p><strong>{user.name}</strong><br />{user.email}</p>
+        {seller && <button type="button" className="secondary" onClick={() => showModal('sales')}><Store size={17} />Modo vendedor</button>}
         <h3>Mis pedidos</h3>
-        {busy ? <p>Cargando…</p> : !orders.length ? <p>Aún no tienes pedidos.</p> : <ul className="orders">
-          {orders.map(order => <li key={order.id}><Package size={21} /><div><strong>Pedido {order.id}</strong><span>{new Date(order.created).toLocaleDateString('es-MX')} · Pendiente de confirmación</span></div><strong>{formatPrice(order.total)}</strong></li>)}
-        </ul>}
-        {!busy && customOrders.length > 0 && <>
-          <h3>Pedidos personalizados</h3>
-          <ul className="orders">{customOrders.map(order => <li key={order.id}>
-            <Sparkles size={20} aria-hidden="true" /><div><strong>{tipos[order.details.tipo]} · {order.id}</strong>
-              <span>{new Date(order.created).toLocaleDateString('es-MX')} · Pendiente de cotización</span></div>
-          </li>)}</ul>
-        </>}
+        <GestionPedidos api={api} onInventory={refreshStock} />
         {error && <p role="alert" className="error">{error}</p>}
         <button type="button" className="secondary" disabled={busy} onClick={signOut}><LogOut size={17} /> Cerrar sesión</button>
       </div>}
+    </Dialog>}
+    {modal === 'sales' && seller && <Dialog title="Modo vendedor" className="sales-dialog" close={() => showModal(null)}>
+      <GestionPedidos api={api} seller onInventory={refreshStock} />
     </Dialog>}
 
     {modal === 'bag' && <Dialog title="Tu bolsa" drawer close={() => showModal(null)}>
@@ -740,14 +757,15 @@ function App() {
               <div className="quantity">
                 <button type="button" aria-label={`Quitar una unidad de ${item.name}`} onClick={() => changeQuantity(item.id, -1)}><Minus size={14} /></button>
                 <span>{quantity}</span>
-                <button type="button" aria-label={`Sumar una unidad de ${item.name}`} disabled={quantity >= 20} onClick={() => changeQuantity(item.id, 1)}><Plus size={14} /></button>
+                <button type="button" aria-label={`Sumar una unidad de ${item.name}`} disabled={quantity >= Math.min(20, available(item.id))} onClick={() => changeQuantity(item.id, 1)}><Plus size={14} /></button>
               </div>
             </div>
             <button type="button" className="icon-button" aria-label={`Eliminar ${item.name}`} onClick={() => changeQuantity(item.id, 0, true)}><X size={17} /></button>
           </li>)}
         </ul>
         <div className="cart-summary"><div><strong>Subtotal de referencia</strong><strong>{formatPrice(subtotal)} MXN</strong></div>
-          <button type="button" className="primary" disabled={bagStatus === 'loading' || bagPending > 0} onClick={() => user ? showModal('checkout') : askToLogin({ checkout: true })}>{user ? 'Continuar al pedido' : 'Iniciar sesión para pedir'}</button>
+          {stockChanged && <p role="status">La disponibilidad cambió. Ajusta las cantidades para continuar.</p>}
+          <button type="button" className="primary" disabled={stockChanged || bagStatus === 'loading' || bagPending > 0} onClick={() => user ? showModal('checkout') : askToLogin({ checkout: true })}>{user ? 'Continuar al pedido' : 'Iniciar sesión para pedir'}</button>
         </div>
       </>}
     </Dialog>}
@@ -760,7 +778,8 @@ function App() {
         <label>Domicilio de entrega<textarea name="address" autoComplete="street-address" placeholder="Calle, número, colonia, ciudad, estado y código postal" required minLength={10} maxLength={300} rows={3} /></label>
         <div className="checkout-total"><strong>Subtotal de referencia</strong><strong>{formatPrice(subtotal)} MXN</strong></div>
         {error && <p role="alert" className="error">{error}</p>}
-        <button type="submit" className="primary" disabled={busy || !lines.length || bagStatus === 'loading' || bagPending > 0}>{busy ? 'Enviando…' : 'Enviar pedido'}</button>
+        {stockChanged && <p>La disponibilidad cambió. <button type="button" className="text-button" onClick={() => showModal('bag')}>Revisar bolsa</button></p>}
+        <button type="submit" className="primary" disabled={busy || !lines.length || stockChanged || bagStatus === 'loading' || bagPending > 0}>{busy ? 'Enviando…' : 'Enviar pedido'}</button>
       </form>
     </Dialog>}
     {modal === 'receipt' && receipt && <Dialog title="Pedido recibido" close={() => showModal(null)}>

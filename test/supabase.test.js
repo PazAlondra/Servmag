@@ -80,6 +80,30 @@ test('la bolsa comparte las cantidades entre sesiones de la misma cuenta y no co
   assert.deepEqual(await route(web, {}, '/api/bolsa'), { items: { [item.id]: 1 } });
 });
 
+test('las vistas de vendedor se autorizan en el servidor y el cliente solo puede acusar recibo', async () => {
+  const vendedor = { ...user, id: randomUUID() };
+  const pathFolio = 'AABBCCDDEEFF';
+  const route = createSupabaseRoute(config, new Map(), async (path, options) => {
+    if (path === '/auth/v1/user') return options.token === 'vendedor' ? vendedor : user;
+    if (path === '/rest/v1/rpc/trama_acceso_vendedor') {
+      assert.equal(options.admin, true);
+      return options.body.p_usuario === vendedor.id;
+    }
+    if (path.startsWith('/rest/v1/trama_pedidos') || path.startsWith('/rest/v1/trama_personalizados')) {
+      assert.equal(options.admin, true);
+      return [];
+    }
+    assert.equal(path, '/rest/v1/rpc/trama_cambiar_estado');
+    assert.equal(options.body.p_usuario, user.id);
+    return options.body.p_destino;
+  });
+  await assert.rejects(() => route(request(null, 'cliente'), {}, '/api/ventas'), { status: 403 });
+  await assert.rejects(() => route(request({ id: pathFolio, custom: false, status: 'enviado' }, 'cliente'), {}, '/api/seguimiento'), { status: 400 });
+  assert.deepEqual(await route(request(null, 'vendedor'), {}, '/api/ventas'), { regular: [], custom: [] });
+  const received = request({ id: pathFolio, custom: false, status: 'recibido', user_id: vendedor.id }, 'cliente');
+  assert.deepEqual(await route(received, {}, '/api/seguimiento'), { estado: 'recibido' });
+});
+
 test('el registro permite reenviar y confirma el código antes de iniciar sesión con cookies HttpOnly', async () => {
   const route = createSupabaseRoute(config, new Map(), async (path, options) => {
     if (path === '/auth/v1/resend') {

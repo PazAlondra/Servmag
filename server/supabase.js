@@ -41,8 +41,9 @@ export function supabaseRequest(config, send = fetch) {
         throw new HttpError(503, 'La bolsa compartida todavía no está habilitada.');
       }
       if (response.status === 409 && code === 'PT409') {
-        throw new HttpError(409, path.includes('/rpc/') ? 'Tu bolsa admite hasta 100 modelos.' : 'La bolsa cambió. Revísala antes de enviar el pedido.');
+        throw new HttpError(409, text(data?.message, 180) || 'Actualiza la lista antes de continuar.');
       }
+      if (response.status === 404 && code === 'PT404') throw new HttpError(404, 'Este pedido no está disponible para tu cuenta.');
       const messages = {
         email_not_confirmed: 'Verifica tu correo antes de iniciar sesión.',
         invalid_credentials: 'Correo o contraseña incorrectos.',
@@ -184,11 +185,33 @@ export function createSupabaseRoute(config, catalog, request = supabaseRequest(c
     return { order: retried };
   }
 
+  async function seller(user) {
+    return request('/rest/v1/rpc/trama_acceso_vendedor', {
+      method: 'POST', admin: true, body: { p_usuario: user.id, p_email: user.email },
+    });
+  }
+
+  async function tracking(user, token, sellerView) {
+    const options = sellerView ? { admin: true } : { token };
+    const filters = sellerView ? {} : { user_id: 'eq.' + user.id };
+    const fields = 'id,created,estado,estado_fecha';
+    const order = 'created.desc';
+    const [regular, custom] = await Promise.all([
+      request(tablePath('trama_pedidos', { ...filters, select: fields + ',total,items' + (sellerView ? ',delivery' : ''), order }), options),
+      request(tablePath('trama_personalizados', { ...filters, select: fields + ',details', order }), options),
+    ]);
+    return { regular, custom };
+  }
+
   return async (req, res, path) => {
     checkOrigin(req);
     const method = req.method;
     if (method === 'POST' && ['/api/registro', '/api/verificar', '/api/reenviar', '/api/entrar'].includes(path)) {
       return accessRequest(path, req, res);
+    }
+    if (method === 'GET' && path === '/api/disponibilidad') {
+      const rows = await request(tablePath('trama_productos', { select: 'id,existencias,reservadas' }));
+      return { stock: Object.fromEntries(rows.map(row => [row.id, row.existencias - row.reservadas])) };
     }
     const current = await authSession(req, res);
     if (method === 'GET' && path === '/api/sesion') return { user: current ? profile(current.user) : null };
@@ -200,6 +223,32 @@ export function createSupabaseRoute(config, catalog, request = supabaseRequest(c
     requireCondition(current, 401, 'Inicia sesión para continuar.');
     const { user, token } = current;
     const owner = { user_id: 'eq.' + user.id };
+    if (method === 'GET' && path === '/api/vendedor') return { vendedor: await seller(user) };
+    if (path === '/api/ventas' || path === '/api/seguimiento') {
+      const sellerView = path === '/api/ventas';
+      if (sellerView) requireCondition(await seller(user), 403, 'Esta cuenta no tiene permiso de vendedor.');
+      if (method === 'GET') return tracking(user, token, sellerView);
+      if (method === 'POST') {
+        const { id, custom, status } = await readBody(req);
+        requireCondition(typeof id === 'string' && /^(P-)?[A-F0-9]{12}$/.test(id) && typeof custom === 'boolean' &&
+          (sellerView ? ['enviado', 'cancelado'].includes(status) : status === 'recibido'), 400, 'Revisa la acción del pedido.');
+        return { estado: await request('/rest/v1/rpc/trama_cambiar_estado', {
+          method: 'POST', admin: true, body: { p_usuario: user.id, p_folio: id, p_personalizado: custom, p_destino: status },
+        }) };
+      }
+    }
+    if (path === '/api/conversacion' && method === 'POST') {
+      const { id, message, requestId } = await readBody(req);
+      requireCondition(typeof id === 'string' && /^P-[A-F0-9]{12}$/.test(id), 400, 'Elige un pedido personalizado.');
+      if (message !== undefined) {
+        requireCondition(typeof message === 'string' && message.trim().length > 0 && message.trim().length <= 1000,
+          400, 'Escribe un mensaje de hasta 1000 caracteres.');
+        requireRequestId(requestId);
+      }
+      return { messages: await request('/rest/v1/rpc/trama_conversacion', {
+        method: 'POST', admin: true, body: { p_usuario: user.id, p_folio: id, p_cuerpo: message?.trim() ?? null, p_clave: requestId ?? null },
+      }) };
+    }
     if (path === '/api/bolsa') {
       if (method === 'GET') {
         const [row] = await request(tablePath('trama_bolsas', { ...owner, select: 'items' }), { token });

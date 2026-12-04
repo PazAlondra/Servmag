@@ -17,6 +17,23 @@ Con esas variables vacías, continúa el modo local de SQLite y se usa el SMTP d
 
 Ejecuta [bolsa-compartida.sql](bolsa-compartida.sql) en el SQL Editor del mismo proyecto, después de instalar las tablas de la tienda. La web y Android consultan la bolsa al iniciar sesión, al volver a la app y mientras la bolsa está abierta. Las bolsas de invitado se incorporan a la cuenta al sincronizar y, cuando una pieza ya existe, se conserva la cantidad mayor. Un pedido de catálogo descuenta las unidades compradas dentro de la misma operación que guarda el folio.
 
+## Existencias y modo vendedor
+
+Ejecuta [ventas.sql](ventas.sql) y [vendedores-pendientes.sql](vendedores-pendientes.sql) después de la bolsa compartida. Cada pieza del catálogo comienza con una unidad. La disponibilidad es `existencias - reservadas`. Los pedidos de catálogo nuevos reservan sus unidades al guardarse. Un pedido anterior a la migración intenta reservar al marcarse enviado. La cancelación libera la reserva y la confirmación de recepción descuenta las existencias. El vendedor registra el estado de envío desde su panel.
+
+Un administrador del proyecto puede habilitar el modo vendedor para una cuenta existente y verificada desde el SQL Editor. Cambia el correo del ejemplo por el de la cuenta autorizada:
+
+```sql
+insert into public.trama_vendedores (user_id)
+select id from auth.users
+where lower(email) = 'vendedor@example.com' and email_confirmed_at is not null
+on conflict do nothing;
+```
+
+Los mensajes de un pedido personalizado solo están disponibles para su cliente y las cuentas autorizadas como vendedores.
+
+Para preautorizar un correo que aún no tiene cuenta, agrega su dirección exacta en minúsculas a `public.trama_vendedores_pendientes`. La API canjea esa autorización una sola vez, cuando la cuenta ya está verificada. La dirección se vincula al identificador de la cuenta y se elimina de la lista pendiente.
+
 ## Verificación por código con Gmail
 
 1. En **Authentication → Emails → SMTP Settings**, activa **Enable custom SMTP**. Usa `smtp.gmail.com`, puerto `587`, la dirección completa de Gmail como **Sender email address** y **Username**, la contraseña de aplicación de Google como **Password** y `ServimaG` como **Sender name**. Guarda la configuración.

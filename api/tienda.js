@@ -5,6 +5,7 @@ import { createSupabaseRoute, supabaseConfig } from '../server/supabase.js';
 const endpoints = new Set([
   'sesion', 'registro', 'verificar', 'reenviar', 'entrar', 'salir',
   'favoritos', 'bolsa', 'pedidos', 'pedidos-personalizados',
+  'disponibilidad', 'vendedor', 'ventas', 'seguimiento', 'conversacion',
 ]);
 
 function vercelOrigin(url, env) {
