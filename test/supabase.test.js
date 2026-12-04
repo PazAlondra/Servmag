@@ -43,7 +43,7 @@ test('un pedido Android requiere correo verificado y usa el precio y usuario del
     return [];
   });
   const order = {
-    user_id: randomUUID(), requestId: randomUUID(), items: [{ id: item.id, quantity: 2, price: 1 }],
+    user_id: randomUUID(), requestId: randomUUID(), items: [{ id: item.id, quantity: 2, price: 1 }], sharedBag: true,
     delivery: { name: 'Cliente', phone: '5551234567', address: 'Domicilio de prueba 123' },
   };
   await assert.rejects(() => handler(request(order), {}, '/api/pedidos'), { status: 401 });
@@ -51,9 +51,33 @@ test('un pedido Android requiere correo verificado y usa el precio y usuario del
   const result = await handler(request(order, 'verificado'), {}, '/api/pedidos');
   const submission = calls.find(call => call.admin);
   assert.equal(submission.body.user_id, user.id);
+  assert.equal(submission.body.desde_bolsa, true);
   assert.equal(result.order.total, 138000);
   assert.equal(result.order.items[0].price, item.price);
   assert.ok(!('delivery' in result.order));
+});
+
+test('la bolsa comparte las cantidades entre sesiones de la misma cuenta y no confía en el usuario del cliente', async () => {
+  let bag = {};
+  const route = createSupabaseRoute(config, new Map([[item.id, item]]), async (path, options) => {
+    if (path === '/auth/v1/user') return user;
+    if (path.startsWith('/rest/v1/trama_bolsas?')) {
+      assert.equal(new URL(path, config.url).searchParams.get('user_id'), 'eq.' + user.id);
+      return [{ items: bag }];
+    }
+    assert.equal(path, '/rest/v1/rpc/trama_cambiar_bolsa');
+    assert.equal(options.admin, true);
+    assert.equal(options.body.p_usuario, user.id);
+    bag = options.body.p_cambios;
+    return bag;
+  });
+  const change = { action: 'sumar', items: { [item.id]: 1 }, requestId: randomUUID(), user_id: randomUUID() };
+  await assert.rejects(() => route(request(change), {}, '/api/bolsa'), { status: 401 });
+  await assert.rejects(() => route(request({ ...change, items: { [item.id]: 50 } }, 'android'), {}, '/api/bolsa'), { status: 400 });
+  await route(request(change, 'android'), {}, '/api/bolsa');
+  const web = request();
+  web.headers.cookie = 'trama_access=web';
+  assert.deepEqual(await route(web, {}, '/api/bolsa'), { items: { [item.id]: 1 } });
 });
 
 test('el registro permite reenviar y confirma el código antes de iniciar sesión con cookies HttpOnly', async () => {

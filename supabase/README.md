@@ -13,6 +13,10 @@ Con esas variables vacías, continúa el modo local de SQLite y se usa el SMTP d
 
 [SMTP personalizado de Supabase](https://supabase.com/docs/guides/auth/auth-smtp) · [Plantillas de correo](https://supabase.com/docs/guides/auth/auth-email-templates)
 
+## Bolsa compartida
+
+Ejecuta [bolsa-compartida.sql](bolsa-compartida.sql) en el SQL Editor del mismo proyecto, después de instalar las tablas de la tienda. La web y Android consultan la bolsa al iniciar sesión, al volver a la app y mientras la bolsa está abierta. Las bolsas de invitado se incorporan a la cuenta al sincronizar y, cuando una pieza ya existe, se conserva la cantidad mayor. Un pedido de catálogo descuenta las unidades compradas dentro de la misma operación que guarda el folio.
+
 ## Verificación por código con Gmail
 
 1. En **Authentication → Emails → SMTP Settings**, activa **Enable custom SMTP**. Usa `smtp.gmail.com`, puerto `587`, la dirección completa de Gmail como **Sender email address** y **Username**, la contraseña de aplicación de Google como **Password** y `ServimaG` como **Sender name**. Guarda la configuración.

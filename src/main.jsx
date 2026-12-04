@@ -48,7 +48,7 @@ async function api(path, method = 'GET', body) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const result = await response.json();
-  if (!response.ok) throw Object.assign(new Error(result.error), { code: result.code });
+  if (!response.ok) throw Object.assign(new Error(result.error), { code: result.code, status: response.status });
   return result;
 }
 
@@ -296,7 +296,15 @@ function App() {
   const [user, setUser] = useState(null);
   const [sessionLoading, setSessionLoading] = useState(true);
   const [favorites, setFavorites] = useState([]);
-  const [bag, setBag] = useState(storedBag);
+  const [guestBag, setGuestBag] = useState(storedBag);
+  const [accountBag, setAccountBag] = useState(null);
+  const [bagPending, setBagPending] = useState(0);
+  const bagQueue = useRef(Promise.resolve());
+  const bagOwner = useRef(null);
+  const guestBagRef = useRef(guestBag);
+  const guestImporting = useRef(false);
+  const bagStatus = !user ? 'local' : accountBag?.email === user.email ? accountBag.status : 'loading';
+  const bag = bagStatus === 'shared' ? accountBag.items : guestBag;
   const [category, setCategory] = useState('todos');
   const [theme, setTheme] = useState('');
   const [query, setQuery] = useState('');
@@ -334,10 +342,80 @@ function App() {
     const frame = requestAnimationFrame(() => catalogRef.current?.scrollIntoView());
     return () => cancelAnimationFrame(frame);
   }, []);
-  useEffect(() => {
-    try { localStorage.setItem('trama.bolsa', JSON.stringify(bag)); }
+  function updateGuestBag(items) {
+    guestBagRef.current = items;
+    setGuestBag(items);
+    try { localStorage.setItem('trama.bolsa', JSON.stringify(items)); }
     catch { /* La bolsa sigue disponible durante esta visita. */ }
-  }, [bag]);
+  }
+
+  function queueBag(email, task) {
+    const job = bagQueue.current.then(() => {
+      if (bagOwner.current === email) return task();
+    });
+    bagQueue.current = job.catch(() => {});
+    return job;
+  }
+
+  function readAccountBag(email) {
+    return queueBag(email, async () => {
+      try {
+        const local = guestBagRef.current;
+        let result;
+        if (Object.keys(local).length) {
+          let requestId = crypto.randomUUID();
+          try {
+            const snapshot = JSON.stringify(local);
+            const saved = JSON.parse(localStorage.getItem('trama.bolsa.importacion') || 'null');
+            if (saved?.snapshot === snapshot && saved.email === email) requestId = saved.requestId;
+            localStorage.setItem('trama.bolsa.importacion', JSON.stringify({ snapshot, email, requestId }));
+          } catch { /* El servidor también evita duplicar las cantidades importadas. */ }
+          guestImporting.current = true;
+          setBagPending(value => value + 1);
+          try {
+            result = await api('bolsa', 'POST', { action: 'importar', items: local, requestId });
+          } finally {
+            guestImporting.current = false;
+            setBagPending(value => value - 1);
+          }
+          if (bagOwner.current !== email) return;
+          updateGuestBag({});
+          try { localStorage.removeItem('trama.bolsa.importacion'); } catch { /* Almacenamiento no disponible. */ }
+        } else result = await api('bolsa');
+        if (bagOwner.current === email) setAccountBag({ email, status: 'shared', items: result.items });
+      } catch (failure) {
+        if (bagOwner.current !== email) return;
+        const status = failure.status === 404 ? 'local' : 'unavailable';
+        setAccountBag(previous => previous?.email === email && previous.status === 'shared'
+          ? { ...previous, offline: true } : { email, status });
+      }
+    });
+  }
+
+  useEffect(() => {
+    const email = user?.email;
+    bagOwner.current = email ?? null;
+    if (!email) return;
+    readAccountBag(email);
+    return () => { if (bagOwner.current === email) bagOwner.current = null; };
+  }, [user?.email]);
+
+  useEffect(() => {
+    const email = user?.email;
+    if (!email) return;
+    function refresh() {
+      if (document.visibilityState === 'visible' && modal !== 'checkout') readAccountBag(email);
+    }
+    if (modal === 'bag') refresh();
+    const timer = modal === 'bag' ? setInterval(refresh, 8000) : null;
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [user?.email, modal]);
   useEffect(() => {
     if (!toast) return;
     const timer = setTimeout(() => setToast(''), 3200);
@@ -400,17 +478,35 @@ function App() {
     setModal(value);
   }
 
-  function changeQuantity(id, change) {
-    setBag(previous => {
-      const quantity = Math.min(20, (previous[id] ?? 0) + change);
-      if (quantity > 0) return { ...previous, [id]: quantity };
-      const next = { ...previous };
-      delete next[id];
-      return next;
-    });
+  async function changeQuantity(id, change, remove = false) {
+    if (bagStatus === 'loading' || guestImporting.current) return false;
+    if (bagStatus === 'shared') {
+      const email = user.email;
+      setBagPending(value => value + 1);
+      try {
+        return await queueBag(email, async () => {
+          const result = await api('bolsa', 'POST', {
+            action: remove ? 'quitar' : 'sumar', items: { [id]: remove ? 0 : change }, requestId: crypto.randomUUID(),
+          });
+          if (bagOwner.current !== email) return false;
+          setAccountBag({ email, status: 'shared', items: result.items });
+          return true;
+        });
+      } catch (failure) {
+        setToast(failure.message || 'No se pudo actualizar la bolsa.');
+        readAccountBag(email);
+        return false;
+      } finally { setBagPending(value => value - 1); }
+    }
+    const next = { ...guestBagRef.current };
+    const quantity = Math.min(20, (next[id] ?? 0) + change);
+    if (remove || quantity <= 0) delete next[id];
+    else next[id] = quantity;
+    updateGuestBag(next);
+    return true;
   }
 
-  function add(item) {
+  async function add(item) {
     if (bag[item.id] >= 20) {
       setToast('El límite por modelo es de 20 piezas.');
       return;
@@ -419,8 +515,7 @@ function App() {
       setToast('Tu bolsa admite hasta 100 modelos.');
       return;
     }
-    changeQuantity(item.id, 1);
-    setToast(`${item.name} se añadió a tu bolsa.`);
+    if (await changeQuantity(item.id, 1)) setToast(`${item.name} se añadió a tu bolsa.`);
   }
 
   function askToLogin(next) {
@@ -476,6 +571,8 @@ function App() {
     setBusy(true);
     try {
       await api('salir', 'POST');
+      bagOwner.current = null;
+      setAccountBag(null);
       setUser(null);
       setFavorites([]);
       setOrders([]);
@@ -488,6 +585,7 @@ function App() {
 
   async function placeOrder(event) {
     event.preventDefault();
+    if (bagStatus === 'loading' || bagPending || guestImporting.current || !lines.length) return;
     const delivery = Object.fromEntries(new FormData(event.currentTarget));
     const items = lines.map(({ item, quantity }) => ({ id: item.id, quantity }));
     const signature = JSON.stringify({ items, delivery, email: user.email });
@@ -496,12 +594,16 @@ function App() {
     setBusy(true);
     setError('');
     try {
-      const result = await api('pedidos', 'POST', { items, delivery, requestId });
-      setBag({});
+      const result = await api('pedidos', 'POST', { items, delivery, requestId, sharedBag: bagStatus === 'shared' });
+      if (bagStatus === 'shared') await readAccountBag(user.email);
+      else updateGuestBag({});
       setOrderDraft(null);
       setReceipt(result.order);
       showModal('receipt');
-    } catch (failure) { setError(failure.message); }
+    } catch (failure) {
+      setError(failure.message);
+      if (failure.status === 409 && bagStatus === 'shared') readAccountBag(user.email);
+    }
     finally { setBusy(false); }
   }
 
@@ -627,6 +729,9 @@ function App() {
     </Dialog>}
 
     {modal === 'bag' && <Dialog title="Tu bolsa" drawer close={() => showModal(null)}>
+      {bagStatus === 'loading' && <p role="status">Sincronizando tu bolsa…</p>}
+      {bagStatus === 'unavailable' && <p role="status">La bolsa compartida no está disponible. Estos productos están guardados en este dispositivo.</p>}
+      {bagStatus === 'shared' && accountBag.offline && <p role="status">No se pudo actualizar la bolsa. Volveremos a intentarlo.</p>}
       {!lines.length ? <div className="empty"><ShoppingBag /><p>Tu bolsa está vacía.</p><button className="secondary" onClick={() => { showModal(null); goToCatalog(); }}>Ver colección</button></div> : <>
         <ul className="cart-list">
           {lines.map(({ item, quantity }) => <li key={item.id}>
@@ -638,11 +743,11 @@ function App() {
                 <button type="button" aria-label={`Sumar una unidad de ${item.name}`} disabled={quantity >= 20} onClick={() => changeQuantity(item.id, 1)}><Plus size={14} /></button>
               </div>
             </div>
-            <button type="button" className="icon-button" aria-label={`Eliminar ${item.name}`} onClick={() => changeQuantity(item.id, -quantity)}><X size={17} /></button>
+            <button type="button" className="icon-button" aria-label={`Eliminar ${item.name}`} onClick={() => changeQuantity(item.id, 0, true)}><X size={17} /></button>
           </li>)}
         </ul>
         <div className="cart-summary"><div><strong>Subtotal de referencia</strong><strong>{formatPrice(subtotal)} MXN</strong></div>
-          <button type="button" className="primary" onClick={() => user ? showModal('checkout') : askToLogin({ checkout: true })}>{user ? 'Continuar al pedido' : 'Iniciar sesión para pedir'}</button>
+          <button type="button" className="primary" disabled={bagStatus === 'loading' || bagPending > 0} onClick={() => user ? showModal('checkout') : askToLogin({ checkout: true })}>{user ? 'Continuar al pedido' : 'Iniciar sesión para pedir'}</button>
         </div>
       </>}
     </Dialog>}
@@ -655,7 +760,7 @@ function App() {
         <label>Domicilio de entrega<textarea name="address" autoComplete="street-address" placeholder="Calle, número, colonia, ciudad, estado y código postal" required minLength={10} maxLength={300} rows={3} /></label>
         <div className="checkout-total"><strong>Subtotal de referencia</strong><strong>{formatPrice(subtotal)} MXN</strong></div>
         {error && <p role="alert" className="error">{error}</p>}
-        <button type="submit" className="primary" disabled={busy || !lines.length}>{busy ? 'Enviando…' : 'Enviar pedido'}</button>
+        <button type="submit" className="primary" disabled={busy || !lines.length || bagStatus === 'loading' || bagPending > 0}>{busy ? 'Enviando…' : 'Enviar pedido'}</button>
       </form>
     </Dialog>}
     {modal === 'receipt' && receipt && <Dialog title="Pedido recibido" close={() => showModal(null)}>

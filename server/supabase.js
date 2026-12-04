@@ -36,6 +36,13 @@ export function supabaseRequest(config, send = fetch) {
     try { if (payload) data = JSON.parse(payload); } catch { /* La pasarela puede responder en texto. */ }
     if (!response.ok) {
       const code = data?.error_code ?? data?.code;
+      if ((path.includes('trama_bolsa') || path.includes('trama_cambiar_bolsa')) &&
+          ['PGRST202', 'PGRST205', '42P01'].includes(code)) {
+        throw new HttpError(503, 'La bolsa compartida todavía no está habilitada.');
+      }
+      if (response.status === 409 && code === 'PT409') {
+        throw new HttpError(409, path.includes('/rpc/') ? 'Tu bolsa admite hasta 100 modelos.' : 'La bolsa cambió. Revísala antes de enviar el pedido.');
+      }
       const messages = {
         email_not_confirmed: 'Verifica tu correo antes de iniciar sesión.',
         invalid_credentials: 'Correo o contraseña incorrectos.',
@@ -165,7 +172,8 @@ export function createSupabaseRoute(config, catalog, request = supabaseRequest(c
     const [existing] = await request(tablePath(table, where), { token });
     if (existing) return { order: existing };
     const order = custom ? customOrder(body) : catalogOrder(body, catalog);
-    const row = custom ? order : { ...order.order, delivery: order.shipping };
+    const row = custom ? order : { ...order.order, delivery: order.shipping,
+      ...(body.sharedBag === true && { desde_bolsa: true }) };
     const [created] = await request(tablePath(table, { select: fields, on_conflict: 'user_id,request_id' }), {
       method: 'POST', admin: true, prefer: 'resolution=ignore-duplicates,return=representation',
       body: { ...row, user_id: user.id, request_id: body.requestId },
@@ -192,6 +200,28 @@ export function createSupabaseRoute(config, catalog, request = supabaseRequest(c
     requireCondition(current, 401, 'Inicia sesión para continuar.');
     const { user, token } = current;
     const owner = { user_id: 'eq.' + user.id };
+    if (path === '/api/bolsa') {
+      if (method === 'GET') {
+        const [row] = await request(tablePath('trama_bolsas', { ...owner, select: 'items' }), { token });
+        return { items: row?.items ?? {} };
+      }
+      if (method === 'POST') {
+        const { action, items, requestId } = await readBody(req);
+        requireRequestId(requestId);
+        requireCondition(['importar', 'sumar', 'quitar'].includes(action) && items && typeof items === 'object' &&
+          !Array.isArray(items), 400, 'La bolsa contiene opciones inválidas.');
+        const entries = Object.entries(items);
+        requireCondition(entries.length > 0 && entries.length <= (action === 'importar' ? 100 : 1) &&
+          entries.every(([id, quantity]) => catalog.has(id) && Number.isInteger(quantity) && (
+            action === 'importar' ? quantity >= 1 && quantity <= 20 :
+              action === 'quitar' ? quantity === 0 : Math.abs(quantity) === 1
+          )), 400, 'Revisa las piezas y cantidades de tu bolsa.');
+        return { items: await request('/rest/v1/rpc/trama_cambiar_bolsa', {
+          method: 'POST', admin: true,
+          body: { p_usuario: user.id, p_operacion: requestId, p_tipo: action, p_cambios: items },
+        }) };
+      }
+    }
     if (path === '/api/favoritos' && ['GET', 'PUT'].includes(method)) {
       if (method === 'PUT') {
         const { id, saved } = await readBody(req);

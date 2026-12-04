@@ -2,7 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "vite",
   "rewrites": [
-    { "source": "/api/:endpoint(sesion|registro|verificar|reenviar|entrar|salir|favoritos|pedidos|pedidos-personalizados)", "destination": "/api/tienda?endpoint=:endpoint" },
+    { "source": "/api/:endpoint(sesion|registro|verificar|reenviar|entrar|salir|favoritos|bolsa|pedidos|pedidos-personalizados)", "destination": "/api/tienda?endpoint=:endpoint" },
     { "source": "/coleccion", "destination": "/index.html" },
     { "source": "/pedidos-personalizados", "destination": "/index.html" }
   ]
